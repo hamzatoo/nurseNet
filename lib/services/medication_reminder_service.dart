@@ -1,11 +1,13 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/medication_model.dart';
+import 'notification_service.dart';
 
 /// Service for scheduling and managing medication reminders.
 ///
@@ -29,7 +31,7 @@ class MedicationReminderService {
 
     // Initialize timezone database
     tz_data.initializeTimeZones();
-    final localTimezone = await tz.getTimeZone('Asia/Damascus'); // Default to Syria
+    final localTimezone = tz.getLocation('Asia/Damascus'); // Default to Syria
     tz.setLocalLocation(localTimezone);
 
     // Initialize local notifications
