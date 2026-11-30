@@ -47,8 +47,8 @@ dependencies:
   url_launcher: ^6.0.18
   image_picker: ^1.0.7
   camera: ^0.12.2
-  flutter_local_notifications: ^18.0.0
-  timezone: ^0.9.4
+  # flutter_local_notifications: ^18.0.0  # Temporarily disabled due to AGP compatibility
+  # timezone: ^0.9.4  # Temporarily disabled
 
 dev_dependencies:
   flutter_test:
