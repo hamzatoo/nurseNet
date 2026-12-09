@@ -6,6 +6,7 @@ import 'firebase_options.dart';
 import 'screens/splash_view.dart';
 import 'theme.dart';
 import 'services/notification_service.dart';
+import 'services/medication_reminder_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,9 +24,10 @@ void main() async {
     );
     print('✅ Firestore offline persistence enabled');
 
-    // Initialize notification service (FCM only - local notifications disabled)
+    // Initialize notification services
     await NotificationService.instance.initialize();
-    print('✅ Notification service initialized');
+    await MedicationReminderService.instance.initialize();
+    print('✅ Notification services initialized');
   } catch (e) {
     print('❌ Firebase initialization failed: $e');
     print('⚠️ Continuing without Firebase for testing...');
@@ -51,6 +53,14 @@ void _setupNotificationNavigation() {
         // Navigate to medication pouch
         print('Navigate to medication pouch');
       }
+    },
+  );
+
+  // Set up medication reminder tap callback
+  MedicationReminderService.instance.setOnReminderTapCallback(
+    (medicationId, timeStr) {
+      // Navigate to medication details
+      print('Navigate to medication details: $medicationId at $timeStr');
     },
   );
 }

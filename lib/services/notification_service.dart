@@ -1,5 +1,6 @@
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -8,15 +9,15 @@ import 'package:firebase_auth/firebase_auth.dart';
 /// Handles:
 /// - FCM token registration and synchronization with Firestore
 /// - Remote message reception (nurse high-HR alerts, medication reminders)
+/// - Local notification display
 /// - Navigation to appropriate screens on notification tap
-///
-/// Note: Local notification scheduling (flutter_local_notifications) is
-/// temporarily disabled due to AGP compatibility. Remote FCM notifications work.
 class NotificationService {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
 
   final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+  final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
   /// Initialize the notification service.
@@ -36,6 +37,20 @@ class NotificationService {
     if (kDebugMode) {
       print('FCM Permission: ${settings.authorizationStatus}');
     }
+
+    // Initialize local notifications (for Android foreground handling)
+    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const iosSettings = DarwinInitializationSettings();
+
+    const initSettings = InitializationSettings(
+      android: androidSettings,
+      iOS: iosSettings,
+    );
+
+    await _localNotifications.initialize(
+      initSettings,
+      onDidReceiveNotificationResponse: _onNotificationTap,
+    );
 
     // Get FCM token and sync with Firestore
     final token = await _messaging.getToken();
@@ -75,9 +90,16 @@ class NotificationService {
     if (kDebugMode) {
       print('Received foreground message: ${message.notification?.title}');
     }
-    // Note: Local notification display disabled due to flutter_local_notifications dependency
-    // The backend can still send messages, but they won't show when app is in foreground
-    // without the local notifications plugin.
+
+    // Display local notification
+    final notification = message.notification;
+    if (notification != null) {
+      _showLocalNotification(
+        title: notification.title ?? 'NurseNet',
+        body: notification.body ?? '',
+        payload: message.data['type'] ?? '',
+      );
+    }
   }
 
   /// Handle message opened from background/terminated state.
@@ -86,6 +108,44 @@ class NotificationService {
       print('Message opened from background: ${message.data}');
     }
     _navigateBasedOnNotificationType(message.data);
+  }
+
+  /// Show a local notification (for foreground messages).
+  Future<void> _showLocalNotification({
+    required String title,
+    required String body,
+    required String payload,
+  }) async {
+    const androidDetails = AndroidNotificationDetails(
+      'nursenet_channel',
+      'NurseNet Notifications',
+      channelDescription: 'Notifications for NurseNet app',
+      importance: Importance.high,
+      priority: Priority.high,
+    );
+    const iosDetails = DarwinNotificationDetails();
+
+    const details = NotificationDetails(
+      android: androidDetails,
+      iOS: iosDetails,
+    );
+
+    await _localNotifications.show(
+      DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      title,
+      body,
+      details,
+      payload: payload,
+    );
+  }
+
+  /// Handle notification tap (local or remote).
+  void _onNotificationTap(NotificationResponse response) {
+    final payload = response.payload;
+    if (payload != null) {
+      // For local notifications, we need to reconstruct the data map
+      _navigateBasedOnNotificationType({'type': payload});
+    }
   }
 
   /// Navigate to the appropriate screen based on notification type.
