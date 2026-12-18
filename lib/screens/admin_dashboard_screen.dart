@@ -100,11 +100,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           .get();
       final activeNurses = activeNurseSnapshot.docs.length;
 
-      // Load pending nurses
+      // Load pending nurses (aligned with verificationStatus used by the
+      // pending-verification section so the badge count matches the list)
       final pendingNurseSnapshot = await _firestore
           .collection('users')
           .where('role', isEqualTo: 'nurse')
-          .where('status', isEqualTo: 'pending')
+          .where('verificationStatus', isEqualTo: 'pending')
           .get();
       final pendingNurses = pendingNurseSnapshot.docs.length;
 
@@ -670,7 +671,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       debugPrint('=== بدء عملية الموافقة من لوحة التحكم ===');
       debugPrint('معرف الممرض: $nurseId');
       debugPrint('اسم الممرض: $name');
-      debugPrint('البيانات الكاملة: $data');
       
       // استخدام FirestoreService للموافقة على الممرض
       final success = await _firestoreService.approveNurse(nurseId);
@@ -994,6 +994,7 @@ class _UsersTabState extends State<_UsersTab> {
   List<QueryDocumentSnapshot> _users = [];
   bool _isLoading = true;
   String _errorMessage = '';
+  String _searchQuery = '';
 
   @override
   void initState() {
@@ -1042,14 +1043,55 @@ class _UsersTabState extends State<_UsersTab> {
       );
     }
 
-    if (_users.isEmpty) {
-      return _emptyState('لا يوجد مستخدمين', Icons.people_outline);
-    }
+    final filtered = _searchQuery.isEmpty
+        ? _users
+        : _users.where((doc) {
+            final d = doc.data() as Map<String, dynamic>?;
+            if (d == null) return false;
+            final q = _searchQuery.toLowerCase();
+            return (d['name'] ?? '').toString().toLowerCase().contains(q) ||
+                (d['email'] ?? '').toString().toLowerCase().contains(q) ||
+                (d['location'] ?? '').toString().toLowerCase().contains(q) ||
+                (d['phone'] ?? '').toString().toLowerCase().contains(q);
+          }).toList();
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: _users.length,
-      itemBuilder: (context, index) => _buildFirestoreUserCard(_users[index]),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: TextField(
+            onChanged: (v) => setState(() => _searchQuery = v),
+            decoration: InputDecoration(
+              hintText: 'بحث بالاسم، البريد، الهاتف، أو المنطقة...',
+              hintStyle: TextStyle(color: Colors.grey[400], fontSize: 13),
+              prefixIcon: const Icon(Icons.search_rounded, color: AppColors.primary, size: 20),
+              suffixIcon: _searchQuery.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear_rounded, size: 18),
+                      onPressed: () => setState(() => _searchQuery = ''),
+                    )
+                  : null,
+              filled: true,
+              fillColor: Colors.white,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? _emptyState(_searchQuery.isEmpty ? 'لا يوجد مستخدمين' : 'لا نتائج للبحث', Icons.people_outline)
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) => _buildFirestoreUserCard(filtered[index]),
+                ),
+        ),
+      ],
     );
   }
 
@@ -1062,7 +1104,11 @@ class _UsersTabState extends State<_UsersTab> {
     final location = data != null && data.containsKey('location') ? data['location'] as String? : null;
     final specialty = data != null && data.containsKey('specialty') ? data['specialty'] as String? : null;
 
-    final roleLabel = role == 'patient' ? 'مريض' : 'ممرض';
+    final roleLabel = role == 'admin'
+        ? 'مدير'
+        : role == 'nurse'
+            ? 'ممرض'
+            : 'مريض';
     final statusColor = status == 'active'
         ? Colors.green
         : status == 'pending'
@@ -1142,9 +1188,46 @@ class _UsersTabState extends State<_UsersTab> {
               ],
             ],
           ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert_rounded, size: 18, color: Colors.grey),
+              padding: EdgeInsets.zero,
+              onSelected: (v) => _toggleUserStatus(doc, v == 'suspend'),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: status == 'active' ? 'suspend' : 'activate',
+                  child: Text(status == 'active' ? 'إيقاف الحساب' : 'تفعيل الحساب'),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _toggleUserStatus(QueryDocumentSnapshot doc, bool suspend) async {
+    final newStatus = suspend ? 'suspended' : 'active';
+    try {
+      await doc.reference.update({'status': newStatus});
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(suspend ? 'تم إيقاف الحساب' : 'تم تفعيل الحساب'),
+            backgroundColor: suspend ? Colors.orange : Colors.green,
+          ),
+        );
+        await _loadUsers();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('خطأ: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
   }
 
   Widget _chip(String label, Color color) {
@@ -1224,7 +1307,7 @@ class _RequestsTabState extends State<_RequestsTab> {
     if (_statusFilter != 'all') {
       filtered = filtered.where((doc) {
         final data = doc.data() as Map<String, dynamic>?;
-        return data != null && data['status'] == _statusFilter;
+        return data != null && _normalizeStatus(data['status'] as String?) == _statusFilter;
       }).toList();
     }
 
@@ -1245,8 +1328,8 @@ class _RequestsTabState extends State<_RequestsTab> {
     filtered.sort((a, b) {
       final aData = a.data() as Map<String, dynamic>?;
       final bData = b.data() as Map<String, dynamic>?;
-      final aTimestamp = aData != null && aData.containsKey('timestamp') ? aData['timestamp'] as Timestamp? : null;
-      final bTimestamp = bData != null && bData.containsKey('timestamp') ? bData['timestamp'] as Timestamp? : null;
+      final aTimestamp = aData != null && aData.containsKey('createdAt') ? aData['createdAt'] as Timestamp? : null;
+      final bTimestamp = bData != null && bData.containsKey('createdAt') ? bData['createdAt'] as Timestamp? : null;
       if (aTimestamp == null || bTimestamp == null) return 0;
       return bTimestamp.compareTo(aTimestamp);
     });
@@ -1390,7 +1473,7 @@ class _RequestsTabState extends State<_RequestsTab> {
   Widget _buildFirestoreRequestCard(QueryDocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>?;
     final status = data != null && data.containsKey('status') ? data['status'] as String? : 'pending';
-    final statusInfo = _requestStatusInfoFromString(status ?? 'pending');
+    final statusInfo = _requestStatusInfoFromString(_normalizeStatus(status));
     final patientName = data != null && data.containsKey('patientName') ? data['patientName'] as String? : 'غير معروف';
     final description = data != null && data.containsKey('description') ? data['description'] as String? : '';
     final location = data != null && data.containsKey('location') ? data['location'] as String? : '';
@@ -1517,6 +1600,29 @@ class _RequestsTabState extends State<_RequestsTab> {
     );
   }
 
+  /// Normalizes request status values: Firestore may store either
+  /// 'inProgress' (enum serialization) or 'in_progress' (manual writes).
+  String _normalizeStatus(String? status) {
+    switch (status) {
+      case 'inProgress':
+      case 'in_progress':
+        return 'in_progress';
+      case 'matched':
+        return 'matched';
+      case 'rejected':
+        return 'rejected';
+      case 'accepted':
+        return 'accepted';
+      case 'completed':
+        return 'completed';
+      case 'cancelled':
+      case 'canceled':
+        return 'cancelled';
+      default:
+        return 'pending';
+    }
+  }
+
   String _formatTimestamp(Timestamp timestamp) {
     final date = timestamp.toDate();
     final now = DateTime.now();
@@ -1639,10 +1745,11 @@ class _RequestsTabState extends State<_RequestsTab> {
         );
 
         if (confirmed == true) {
-          await doc.reference.delete();
+          // Mark as cancelled instead of deleting - keeps the audit trail
+          await doc.reference.update({'status': 'cancelled'});
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('تم حذف الطلب بنجاح'), backgroundColor: Colors.green),
+              SnackBar(content: Text('تم إلغاء الطلب'), backgroundColor: Colors.orange),
             );
             await _loadRequests();
           }
@@ -1941,7 +2048,6 @@ class _NurseVerificationTabState extends State<_NurseVerificationTab> {
       debugPrint('=== بدء عملية الموافقة من قائمة الانتظار ===');
       debugPrint('معرف الممرض: $nurseId');
       debugPrint('اسم الممرض: $name');
-      debugPrint('البيانات الكاملة: $data');
 
       // استخدام FirestoreService للموافقة على الممرض
       final success = await _firestoreService.approveNurse(nurseId);
