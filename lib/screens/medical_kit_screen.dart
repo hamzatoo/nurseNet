@@ -1554,9 +1554,45 @@ class _GlassIconButton extends StatelessWidget {
   }
 }
 
-/// Blocking spinner shown while the backend OCR endpoint is working.
-class _OcrLoadingDialog extends StatelessWidget {
+/// Blocking dialog shown while the backend OCR endpoint is working.
+/// Shows elapsed time and rotating stage hints so a ~1-2 minute Gemini
+/// analysis does not look frozen to the user.
+class _OcrLoadingDialog extends StatefulWidget {
   const _OcrLoadingDialog();
+
+  @override
+  State<_OcrLoadingDialog> createState() => _OcrLoadingDialogState();
+}
+
+class _OcrLoadingDialogState extends State<_OcrLoadingDialog> {
+  int _elapsedSeconds = 0;
+  Timer? _timer;
+
+  static const List<String> _stages = [
+    'جاري رفع الصورة إلى الخادم…',
+    'Gemini يقرأ الوصفة بالذكاء الاصطناعي…',
+    'استخراج أسماء الأدوية والجرعات…',
+    'تحليل التعليمات والتكرار…',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _elapsedSeconds++);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String get _stageText {
+    final index = (_elapsedSeconds ~/ 8).clamp(0, _stages.length - 1);
+    return _stages[index];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1586,11 +1622,25 @@ class _OcrLoadingDialog extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              child: Text(
+                _stageText,
+                key: ValueKey(_stageText),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.primary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
             Text(
-              'يقرأ الذكاء الاصطناعي أسماء الأدوية والجرعات،\nقد يستغرق ذلك حتى 30 ثانية.',
+              'قد يستغرق التحليل دقيقة إلى دقيقتين — يرجى الانتظار.\nالوقت المنقضي: $_elapsedSeconds ث',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: 11,
                 height: 1.6,
                 color: Colors.grey[600],
               ),
