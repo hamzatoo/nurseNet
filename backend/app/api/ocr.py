@@ -812,6 +812,10 @@ async def ocr_prescription(
                 status_code=415,
             )
 
+        # Read the engine override BEFORE `engine` is reused as the result
+        # variable below - otherwise the query param is always lost.
+        engine_param = (engine or "").lower().strip()
+
         warnings = []
         engine = None
         notes = ""
@@ -819,8 +823,6 @@ async def ocr_prescription(
         duration_days = None
         confidence = 0.0
         cleaned_text = ""
-
-        engine_param = (engine or "").lower().strip()
 
         # PRIMARY PATH: Gemini Vision - built for handwriting + mixed AR/EN.
         # Skipped entirely when engine=tesseract is requested (A/B testing).
