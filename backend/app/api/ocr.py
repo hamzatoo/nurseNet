@@ -335,13 +335,15 @@ def _extract_text_from_image(image_path: str) -> str:
 # GEMINI_API_KEY is read from the environment only - never hardcode it.
 # The key format is owned by Google; do NOT validate its prefix or length.
 # Model names get retired over time - try the env override first, then a
-# list of current candidates until one answers.
+# list of current GA candidates until one answers. As of Dec 2026 the whole
+# 1.5/2.x line is retired; current stable Flash models are 3.x.
 _GEMINI_MODEL_CANDIDATES = [
     os.environ.get("GEMINI_MODEL"),
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
-    "gemini-1.5-flash",
-    "gemini-1.5-pro",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
 ]
 _GEMINI_MODEL_CANDIDATES = [m for m in _GEMINI_MODEL_CANDIDATES if m]
 
@@ -493,6 +495,10 @@ def _run_gemini(image_path: str, warnings: list):
         from PIL import Image
         img = Image.open(image_path)
         img.load()
+        # Gemini rejects alpha-channel images (RGBA/LA PNGs) with a 400 -
+        # flatten to RGB so every supported upload format works.
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
     except Exception as exc:
         warnings.append(f"gemini_image_error: {type(exc).__name__}")
         return None
@@ -516,7 +522,11 @@ def _run_gemini(image_path: str, warnings: list):
         except Exception as exc:
             # Covers 404 (retired model), network failures, 429 rate limits,
             # 5xx, auth errors, safety blocks - try the next candidate.
-            errors.append(f"{model_name}:{type(exc).__name__}")
+            # Include the HTTP status code so warnings reveal the real cause
+            # (404 retired model vs 401/403 auth vs 400 bad request).
+            code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+            detail = str(exc)[:120].replace("\n", " ")
+            errors.append(f"{model_name}:{type(exc).__name__}:{code}:{detail}")
             continue
 
     if not text:
