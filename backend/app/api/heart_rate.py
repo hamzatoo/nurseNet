@@ -129,11 +129,14 @@ async def calculate_heart_rate(
                         patient_data = patient_doc.to_dict()
                         patient_name = patient_data.get("name", "مريض")
 
-                        # Find assigned nurse (check active care requests)
+                        # Find assigned nurse (check active care requests).
+                        # NOTE: the app stores requests in "care_requests"
+                        # (patientId/nurseId fields) - "requests" was a stale
+                        # name that made the lookup always return empty.
                         requests_ref = (
-                            firestore_db.collection("requests")
+                            firestore_db.collection("care_requests")
                             .where("patientId", "==", patient_id)
-                            .where("status", "in", ["accepted", "inProgress", "matched"])
+                            .where("status", "in", ["accepted", "inProgress", "in_progress", "matched"])
                             .limit(1)
                         )
                         assigned_request = list(requests_ref.stream())

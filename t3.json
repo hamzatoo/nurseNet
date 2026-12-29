@@ -1,0 +1,1 @@
+{"status":"success","medications":[{"name":"Augmentin","dosage":"1g","type":"other","frequency":"twice_daily","instructions":"","scheduled_times":["08:00","20:00"]}],"detected_duration":null,"confidence":0.12,"raw_text":"Augmentin 1g\ntwice daily after food","engine":"tesseract","warnings":[],"notes":"","detail":"تم استخراج 1 دواء من الوصفة"}
