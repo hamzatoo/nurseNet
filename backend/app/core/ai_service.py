@@ -230,7 +230,17 @@ class AIService:
             List of matched providers with scores
         """
         try:
-            if self.providers_df is None or self.providers_df.empty:
+            # Candidate pool = static Damascus CSV + REAL nurses registered
+            # in Firestore (users where role=nurse, status=active). Real
+            # nurses must appear in predictions alongside dataset providers.
+            all_providers = (
+                list(self.providers_df.to_dict("records"))
+                if self.providers_df is not None
+                else []
+            )
+            all_providers.extend(self._get_firestore_nurses())
+
+            if not all_providers:
                 logger.warning("⚠️ No providers dataset available")
                 return []
 
@@ -256,7 +266,7 @@ class AIService:
             # Calculate match scores for each provider
             scored_providers = []
             
-            for _, provider in self.providers_df.iterrows():
+            for provider in all_providers:
                 score = 0.0
                 match_reasons = []
                 
@@ -317,7 +327,7 @@ class AIService:
                 
                 if score > 0:
                     scored_providers.append({
-                        'provider': provider.to_dict(),
+                        'provider': provider,
                         'score': score,
                         'match_reasons': match_reasons
                     })
@@ -336,6 +346,66 @@ class AIService:
         except Exception as e:
             logger.error(f"❌ Error in match_providers: {str(e)}")
             return []
+
+    # Short-lived cache so we don't hit Firestore on every prediction call.
+    _nurses_cache = {"ts": 0.0, "rows": []}
+    _NURSES_CACHE_TTL = 60.0
+
+    def _get_firestore_nurses(self):
+        """Fetch REAL registered nurses from Firestore and shape them like
+        providers_df rows so they join the same scoring pipeline.
+
+        Source: users collection where role=nurse and status=active.
+        Returns [] silently on any failure (CSV providers still work).
+        """
+        import time
+
+        now = time.time()
+        if now - self._nurses_cache["ts"] < self._NURSES_CACHE_TTL:
+            return list(self._nurses_cache["rows"])
+
+        rows = []
+        try:
+            from app.core.firebase import db as firestore_db
+            if firestore_db is None:
+                return []
+
+            query = (
+                firestore_db.collection("users")
+                .where("role", "==", "nurse")
+                .where("status", "==", "active")
+                .stream()
+            )
+            for doc in query:
+                d = doc.to_dict() or {}
+                name = (d.get("name") or "").strip()
+                if not name:
+                    continue
+                specialty = d.get("specialty") or ""
+                verification = (d.get("verificationStatus") or "").lower()
+                rows.append({
+                    "id": doc.id,  # Firestore uid - lets the app link requests
+                    "name": name,
+                    "specialty": specialty,
+                    "location": d.get("location") or "",
+                    "experience_years": d.get("experienceYears") or 0,
+                    "verified": bool(d.get("isVerified")) or verification == "approved",
+                    "available": True,
+                    "services": specialty,  # reuse specialty as service keywords
+                    "is_resident_nurse": bool(d.get("isResidentNurse")),
+                    "average_rating": d.get("averageRating") or 0.0,
+                    "license_number": d.get("licenseNumber") or "",
+                    "source": "firestore",
+                })
+
+            self._nurses_cache["ts"] = now
+            self._nurses_cache["rows"] = rows
+            logger.info(f"🏥 Loaded {len(rows)} real nurses from Firestore")
+        except Exception as e:
+            logger.warning(f"⚠️ Firestore nurses lookup failed (CSV only): {e}")
+            rows = []
+
+        return rows
 
     def _is_specialty_match(self, category, specialty):
         """Check if category matches specialty"""
